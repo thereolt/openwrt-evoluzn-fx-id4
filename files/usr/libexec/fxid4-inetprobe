@@ -1,0 +1,12 @@
+#!/bin/sh
+
+case "$1" in
+	bound|renew)
+		gw="${router%% *}"
+		[ -n "$ip" ] && [ -n "$gw" ] && printf 'PROBE_IP=%s
+PROBE_GW=%s
+' "$ip" "$gw" > /tmp/fxid4_lan_gw
+		;;
+esac
+
+exit 0

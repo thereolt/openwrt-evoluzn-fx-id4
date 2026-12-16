@@ -1,0 +1,36 @@
+diff --git a/target/linux/ramips/image/mt7621.mk b/target/linux/ramips/image/mt7621.mk
+index f6a05db..f0dbfbb 100644
+--- a/target/linux/ramips/image/mt7621.mk
++++ b/target/linux/ramips/image/mt7621.mk
+@@ -1077,6 +1077,17 @@ define Device/d-team_newifi-d2
+ endef
+ TARGET_DEVICES += d-team_newifi-d2
+ 
++define Device/evoluzn_fx-id4
++  $(Device/dsa-migration)
++  $(Device/uimage-lzma-loader)
++  IMAGE_SIZE := 15744k
++  DEVICE_VENDOR := Evoluzn
++  DEVICE_MODEL := FX-ID4
++  DEVICE_PACKAGES := kmod-mt7603 kmod-mt76x2 kmod-usb3 kmod-usb-net-rndis \
++	kmod-usb-acm kmod-i2c-mt7621 uboot-envtools
++endef
++TARGET_DEVICES += evoluzn_fx-id4
++
+ define Device/d-team_pbr-m1
+   $(Device/dsa-migration)
+   IMAGE_SIZE := 32448k
+diff --git a/target/linux/ramips/mt7621/base-files/etc/board.d/02_network b/target/linux/ramips/mt7621/base-files/etc/board.d/02_network
+index 9e4f139..7a7a613 100644
+--- a/target/linux/ramips/mt7621/base-files/etc/board.d/02_network
++++ b/target/linux/ramips/mt7621/base-files/etc/board.d/02_network
+@@ -203,6 +203,9 @@ ramips_setup_macs()
+ 	zbtlink,zbt-wg3526-32m)
+ 		label_mac=$(mtd_get_mac_binary factory 0x4)
+ 		;;
++	evoluzn,fx-id4)
++		label_mac=$(mtd_get_mac_binary factory 0x28)
++		;;
+ 	ampedwireless,ally-00x19k)
+ 		lan_mac=$(mtd_get_mac_ascii hwconfig HW.LAN.MAC.Address)
+ 		label_mac=$lan_mac

@@ -1,0 +1,242 @@
+#!/bin/sh
+
+LOCK_FILE="/var/lock/fxid4-autowan.lock"
+STATE_FILE="/tmp/fxid4_lan1_state"
+TRIGGER_FILE="/tmp/fxid4_autowan_trigger"
+
+get_cfg() {
+	PORT=$(uci -q get fxid4.main.port)
+	[ -n "$PORT" ] || PORT="lan1"
+	MODE=$(uci -q get fxid4.main.lan1_mode)
+	[ -n "$MODE" ] || MODE="auto"
+}
+
+find_brlan_section() {
+	uci -X -q show network | sed -n "s/^network\.\([^.]*\)\.name='br-lan'$/\1/p" | head -n 1
+}
+
+brlan_has_port() {
+	local sec="$1"
+	local p
+	for p in $(uci -q get "network.$sec.ports"); do
+		[ "$p" = "$PORT" ] && return 0
+	done
+	return 1
+}
+
+apply_wan() {
+	local br_sec changed cur_wan cur_wan6 cur_metric
+	br_sec=$(find_brlan_section)
+	changed=0
+
+	if [ -n "$br_sec" ] && brlan_has_port "$br_sec"; then
+		uci -q del_list "network.$br_sec.ports=$PORT"
+		changed=1
+	fi
+
+	cur_wan=$(uci -q get network.wan.device)
+	if [ "$cur_wan" != "$PORT" ]; then
+		uci set network.wan.device="$PORT"
+		changed=1
+	fi
+
+	if [ "$(uci -q get network.wan.proto)" != "dhcp" ]; then
+		uci set network.wan.proto="dhcp"
+		changed=1
+	fi
+
+	cur_metric=$(uci -q get network.wan.metric)
+	if [ "$cur_metric" != "10" ]; then
+		uci set network.wan.metric="10"
+		changed=1
+	fi
+
+	if uci -q get network.wan6 >/dev/null 2>&1; then
+		cur_wan6=$(uci -q get network.wan6.device)
+		if [ "$cur_wan6" != "$PORT" ]; then
+			uci set network.wan6.device="$PORT"
+			changed=1
+		fi
+	fi
+
+	echo "wan" > "$STATE_FILE"
+
+	if [ "$changed" -eq 1 ]; then
+		uci commit network
+		ubus call network reload >/dev/null 2>&1
+		logger -t fxid4-autowan "Port $PORT switched to WAN"
+		sleep 6
+	else
+		ip link set "$PORT" nomaster >/dev/null 2>&1
+		ip link set "$PORT" up >/dev/null 2>&1
+		if [ "$(ifstatus wan 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null)" != "true" ]; then
+			ubus call network reload >/dev/null 2>&1
+			sleep 6
+		fi
+	fi
+}
+
+apply_lan() {
+	local state_val="$1"
+	local br_sec changed cur_wan cur_wan6
+	br_sec=$(find_brlan_section)
+	changed=0
+
+	if [ -n "$br_sec" ] && ! brlan_has_port "$br_sec"; then
+		uci -q add_list "network.$br_sec.ports=$PORT"
+		changed=1
+	fi
+
+	cur_wan=$(uci -q get network.wan.device)
+	if [ "$cur_wan" = "$PORT" ]; then
+		uci set network.wan.device="wan"
+		changed=1
+	fi
+
+	if uci -q get network.wan6 >/dev/null 2>&1; then
+		cur_wan6=$(uci -q get network.wan6.device)
+		if [ "$cur_wan6" = "$PORT" ]; then
+			uci set network.wan6.device="wan"
+			changed=1
+		fi
+	fi
+
+	echo "$state_val" > "$STATE_FILE"
+
+	if [ "$changed" -eq 1 ]; then
+		uci commit network
+		ubus call network reload >/dev/null 2>&1
+		logger -t fxid4-autowan "Port $PORT switched to LAN ($state_val)"
+		sleep 6
+	else
+		ip link set "$PORT" master br-lan >/dev/null 2>&1
+		ip link set "$PORT" up >/dev/null 2>&1
+	fi
+}
+
+probe_once_unlocked() {
+	local carrier
+	get_cfg
+	[ -d "/sys/class/net/$PORT" ] || return 0
+
+	case "$MODE" in
+		wan)
+			apply_wan
+			return 0
+			;;
+		lan)
+			apply_lan "lan"
+			return 0
+			;;
+	esac
+
+	carrier=$(cat "/sys/class/net/$PORT/carrier" 2>/dev/null || echo 0)
+	if [ "$carrier" != "1" ]; then
+		apply_lan "unplugged"
+		return 0
+	fi
+
+	echo "probing" > "$STATE_FILE"
+	ip link set "$PORT" nomaster >/dev/null 2>&1
+	ip addr flush dev "$PORT" >/dev/null 2>&1
+	ip link set "$PORT" up >/dev/null 2>&1
+	sleep 2
+
+	if udhcpc -f -q -n -t 4 -T 1 -i "$PORT" -s /bin/true >/dev/null 2>&1; then
+		apply_wan
+	else
+		apply_lan "lan"
+	fi
+}
+
+run_probe() {
+	mkdir -p /var/lock
+	(
+		flock -x 9 || exit 0
+		probe_once_unlocked
+	) 9>"$LOCK_FILE"
+	/etc/hotplug.d/iface/95-fxid4-leds >/dev/null 2>&1 || true
+}
+
+last_eth_led=""
+
+update_eth_led() {
+	local led="" d p c up=0
+	for d in blue:ethernet green:wlan; do
+		if [ -d "/sys/class/leds/$d" ]; then
+			led="/sys/class/leds/$d"
+			break
+		fi
+	done
+	[ -n "$led" ] || return 0
+
+	for p in lan1 lan2 lan3 lan4; do
+		c=$(cat "/sys/class/net/$p/carrier" 2>/dev/null || echo 0)
+		if [ "$c" = "1" ]; then
+			up=1
+			break
+		fi
+	done
+
+	if [ "$up" != "$last_eth_led" ]; then
+		echo none > "$led/trigger" 2>/dev/null
+		echo "$up" > "$led/brightness" 2>/dev/null
+		last_eth_led="$up"
+		/etc/hotplug.d/iface/95-fxid4-leds >/dev/null 2>&1 || true
+	fi
+}
+
+if [ "$1" = "once" ]; then
+	run_probe
+	update_eth_led
+	exit 0
+fi
+
+i=0
+get_cfg
+while [ ! -d "/sys/class/net/$PORT" ] && [ "$i" -lt 15 ]; do
+	sleep 1
+	i=$((i + 1))
+done
+
+run_probe
+update_eth_led
+get_cfg
+last_carrier=$(cat "/sys/class/net/$PORT/carrier" 2>/dev/null || echo 0)
+last_mode="$MODE"
+down_count=0
+
+while true; do
+	sleep 2
+	update_eth_led
+	get_cfg
+	cur_carrier=$(cat "/sys/class/net/$PORT/carrier" 2>/dev/null || echo 0)
+	cur_state=$(cat "$STATE_FILE" 2>/dev/null || echo "")
+
+	if [ -f "$TRIGGER_FILE" ]; then
+		rm -f "$TRIGGER_FILE"
+		run_probe
+		down_count=0
+		last_carrier=$(cat "/sys/class/net/$PORT/carrier" 2>/dev/null || echo 0)
+		last_mode="$MODE"
+	elif [ "$MODE" != "$last_mode" ]; then
+		run_probe
+		down_count=0
+		last_carrier=$(cat "/sys/class/net/$PORT/carrier" 2>/dev/null || echo 0)
+		last_mode="$MODE"
+	elif [ "$MODE" = "auto" ]; then
+		if [ "$cur_carrier" = "1" ]; then
+			down_count=0
+			if [ "$last_carrier" != "1" ] || [ "$cur_state" = "unplugged" ]; then
+				run_probe
+				last_carrier=$(cat "/sys/class/net/$PORT/carrier" 2>/dev/null || echo 0)
+			fi
+		else
+			down_count=$((down_count + 1))
+			if [ "$last_carrier" = "1" ] && [ "$down_count" -ge 3 ]; then
+				run_probe
+				last_carrier=$(cat "/sys/class/net/$PORT/carrier" 2>/dev/null || echo 0)
+			fi
+		fi
+	fi
+done

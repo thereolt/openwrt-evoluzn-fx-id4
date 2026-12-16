@@ -1,0 +1,4 @@
+config settings 'main'
+	option lan1_mode 'auto'
+	option port 'lan1'
+	option lte_enabled '0'

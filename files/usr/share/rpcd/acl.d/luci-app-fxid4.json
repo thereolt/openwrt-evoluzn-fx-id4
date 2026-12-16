@@ -1,0 +1,15 @@
+{
+	"luci-app-fxid4": {
+		"description": "Grant access to Evoluzn FX-ID4 modem and combo port controls",
+		"read": {
+			"ubus": {
+				"fxid4": [ "status" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"fxid4": [ "set_lan1_mode", "redetect_lan1", "lte_connect", "lte_band", "lte_reset", "set_lte_enabled" ]
+			}
+		}
+	}
+}

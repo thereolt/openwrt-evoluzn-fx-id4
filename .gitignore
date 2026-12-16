@@ -1,0 +1,12 @@
+openwrt/
+release-assets/
+*.bin
+*.tar
+*.tar.gz
+*.log
+*ed25519*
+backup/
+backup_v2/
+__pycache__/
+.DS_Store
+Thumbs.db

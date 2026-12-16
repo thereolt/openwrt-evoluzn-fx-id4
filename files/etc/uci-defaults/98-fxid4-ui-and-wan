@@ -1,0 +1,58 @@
+#!/bin/sh
+
+uci set luci.themes.FXID4='/luci-static/fxid4'
+uci set luci.main.mediaurlbase='/luci-static/fxid4'
+uci commit luci
+
+if ! uci -q get fxid4.main >/dev/null 2>&1; then
+	uci set fxid4.main=settings
+	uci set fxid4.main.lan1_mode='auto'
+	uci set fxid4.main.port='lan1'
+	uci set fxid4.main.lte_enabled='0'
+	uci commit fxid4
+elif [ -z "$(uci -q get fxid4.main.lte_enabled)" ]; then
+	uci set fxid4.main.lte_enabled='0'
+	uci commit fxid4
+fi
+
+/etc/init.d/fxid4-autowan enable >/dev/null 2>&1
+/etc/init.d/fxid4-ltepower enable >/dev/null 2>&1
+/etc/init.d/fxid4-inetled enable >/dev/null 2>&1
+
+if ! grep -q 'fxid4-inetprobe' /etc/dnsmasq.conf 2>/dev/null; then
+	printf '\ndhcp-vendorclass=set:fxid4probe,fxid4-inetprobe\ndhcp-ignore=tag:fxid4probe\n' >> /etc/dnsmasq.conf
+fi
+
+set_led() {
+	local sec="$1" name="$2" sysfs="$3" trig="$4" def="$5" dev="$6" mode="$7"
+	uci set "system.$sec=led"
+	uci set "system.$sec.name=$name"
+	uci set "system.$sec.sysfs=$sysfs"
+	uci set "system.$sec.trigger=$trig"
+	if [ -n "$def" ]; then
+		uci set "system.$sec.default=$def"
+	else
+		uci -q delete "system.$sec.default"
+	fi
+	if [ "$trig" = "netdev" ]; then
+		uci set "system.$sec.dev=$dev"
+		uci set "system.$sec.mode=$mode"
+	else
+		uci -q delete "system.$sec.dev"
+		uci -q delete "system.$sec.mode"
+	fi
+}
+
+for old_sec in led_lan1 led_lan2 led_lan3 led_lan4 led_wlan led_lte led_power led_ethernet led_wifi2g led_wifi5g led_internet_red_off led_sig4_blue_off led_sig4_red_off; do
+	uci -q delete "system.$old_sec"
+done
+
+set_led led_wifi2g "WiFi 2.4G" mt76-phy0 netdev "" phy0-ap0 "link tx rx"
+set_led led_wifi5g "WiFi 5G" mt76-phy1 netdev "" phy1-ap0 "link tx rx"
+set_led led_lan1 "LAN 1" green:lan1 netdev "" lan1 "link tx rx"
+set_led led_lan2 "LAN 2" green:lan2 netdev "" lan2 "link tx rx"
+set_led led_lan3 "LAN 3" green:lan3 netdev "" lan3 "link tx rx"
+set_led led_lan4 "LAN 4" green:lan4 netdev "" lan4 "link tx rx"
+uci commit system
+
+exit 0

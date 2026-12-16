@@ -1,0 +1,59 @@
+{#
+	Evoluzn FX-ID4 Hardware Console Theme
+	Licensed to the public under the Apache License 2.0
+-#}
+
+			</div>
+			<footer class="mobile-hide">
+				<a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer">{{ version.luciname }}</a> &middot;
+				{{ version.distname }} {{ version.distversion }}
+			</footer>
+		</div>
+	</div>
+
+	<script>
+	(function() {
+		var sun = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>';
+		var moon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+		function curTheme() {
+			return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+		}
+		function syncButtons() {
+			var dark = curTheme() === 'dark';
+			var html = (dark ? sun : moon) + '<span class="fx-theme-label">' + (dark ? 'Light' : 'Dark') + '</span>';
+			var title = dark ? 'Switch to light mode' : 'Switch to dark mode';
+			document.querySelectorAll('.fx-theme-toggle').forEach(function(btn) {
+				btn.innerHTML = html;
+				btn.title = title;
+				btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+			});
+			var m = document.querySelector('meta[name="theme-color"]');
+			if (m) m.setAttribute('content', dark ? '#15181e' : '#ffffff');
+		}
+		syncButtons();
+		document.querySelectorAll('.fx-theme-toggle').forEach(function(btn) {
+			btn.addEventListener('click', function() {
+				var next = curTheme() === 'dark' ? 'light' : 'dark';
+				document.documentElement.setAttribute('data-theme', next);
+				try { localStorage.setItem('fxid4-theme', next); } catch (e) {}
+				syncButtons();
+			});
+		});
+		if (window.matchMedia) {
+			var mq = window.matchMedia('(prefers-color-scheme: dark)');
+			var onSys = function(ev) {
+				var saved = null;
+				try { saved = localStorage.getItem('fxid4-theme'); } catch (e) {}
+				if (saved !== 'dark' && saved !== 'light') {
+					document.documentElement.setAttribute('data-theme', ev.matches ? 'dark' : 'light');
+					syncButtons();
+				}
+			};
+			if (mq.addEventListener) mq.addEventListener('change', onSys);
+		}
+	})();
+	</script>
+	<script>L.require('menu-fxid4')</script>
+
+</body>
+</html>

@@ -1,0 +1,27 @@
+#!/bin/sh
+
+cur_ip=$(uci -q get network.lan.ipaddr)
+if [ -z "$cur_ip" ] || [ "$cur_ip" = "192.168.1.1" ]; then
+	uci set network.lan.ipaddr='192.168.10.1'
+fi
+
+if uci -q get network.wan >/dev/null 2>&1; then
+	uci set network.wan.metric='10'
+fi
+
+uci set network.lte=interface
+uci set network.lte.proto='dhcp'
+uci set network.lte.device='usb0'
+uci set network.lte.metric='20'
+if [ "$(uci -q get fxid4.main.lte_enabled)" != "1" ]; then
+	uci set network.lte.disabled='1'
+	uci set network.lte.auto='0'
+fi
+
+uci -q del_list firewall.@zone[1].network='lte'
+uci add_list firewall.@zone[1].network='lte'
+
+uci commit network
+uci commit firewall
+
+exit 0

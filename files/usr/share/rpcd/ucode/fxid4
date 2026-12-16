@@ -1,0 +1,276 @@
+'use strict';
+
+import { access, open, popen, readfile, readlink, stat, unlink } from 'fs';
+import { cursor } from 'uci';
+import { connect } from 'ubus';
+
+const MODEM_CACHE = '/tmp/fxid4_modem_cache.json';
+
+function read_trimmed(p) {
+	let s = readfile(p);
+	return s ? trim(s) : null;
+}
+
+function get_modem_info(force) {
+	if (!access('/dev/ttyACM0'))
+		return { present: false };
+
+	if (!force) {
+		let st = stat(MODEM_CACHE);
+		if (st && (time() - st.mtime) < 10) {
+			let raw_cache = readfile(MODEM_CACHE);
+			if (raw_cache) {
+				try {
+					let parsed = json(raw_cache);
+					if (type(parsed) == 'object')
+						return parsed;
+				} catch (e) {}
+			}
+		}
+	}
+
+	let info = {
+		present: true,
+		sim: 'Unknown',
+		rssi: null,
+		dbm: null,
+		bars: 0,
+		reg_code: null,
+		reg_text: 'Unknown',
+		operator: '',
+		band: ''
+	};
+
+	let fd = popen("/usr/bin/fxid4-at 'AT+CPIN?' 'AT+CSQ' 'AT+CEREG?' 'AT+COPS?' 'AT*BAND?' 2>/dev/null");
+	if (fd) {
+		let out = fd.read('all') ?? '';
+		fd.close();
+
+		for (let line in split(out, '\n')) {
+			let m;
+			line = trim(line);
+
+			m = match(line, /^\+CPIN:\s*(.+)$/);
+			if (m)
+				info.sim = trim(m[1]);
+
+			m = match(line, /^\+CSQ:\s*(\d+),/);
+			if (m) {
+				let rssi = +m[1];
+				info.rssi = rssi;
+				if (rssi >= 0 && rssi <= 31) {
+					let dbm = -113 + (rssi * 2);
+					info.dbm = dbm;
+					info.bars = (dbm >= -75) ? 5 : (dbm >= -85) ? 4 : (dbm >= -95) ? 3 : (dbm >= -105) ? 2 : 1;
+				}
+			}
+
+			m = match(line, /^\+CEREG:\s*\d+,(\d+)/);
+			if (m) {
+				let code = +m[1];
+				info.reg_code = code;
+				info.reg_text = (code == 1) ? 'Registered (Home)'
+					: (code == 5) ? 'Registered (Roaming)'
+					: (code == 2) ? 'Searching'
+					: (code == 3) ? 'Denied'
+					: (code == 0) ? 'Not Registered'
+					: `Status ${code}`;
+			}
+
+			m = match(line, /^\+COPS:\s*\d+,\d+,"([^"]+)"/);
+			if (m)
+				info.operator = trim(m[1]);
+
+			m = match(line, /^\*BAND:\s*(.+)$/);
+			if (m)
+				info.band = trim(m[1]);
+		}
+	}
+
+	try {
+		let cf = open(MODEM_CACHE, 'w');
+		if (cf) {
+			cf.write(sprintf('%J', info));
+			cf.close();
+		}
+	} catch (e) {}
+
+	return info;
+}
+
+function get_iface_summary(ub, name) {
+	let st = ub?.call(`network.interface.${name}`, 'status');
+	if (!st)
+		return { up: false, ipv4: null, gateway: null, uptime: 0, device: null };
+
+	let ipv4 = st['ipv4-address']?.[0]?.address ?? null;
+	let gw = null;
+	for (let r in (st.route ?? [])) {
+		if (r.target == '0.0.0.0' && r.mask == 0) {
+			gw = r.nexthop;
+			break;
+		}
+	}
+
+	return {
+		up: !!st.up,
+		ipv4: ipv4,
+		gateway: gw,
+		uptime: st.uptime ?? 0,
+		device: st.l3_device ?? st.device ?? null
+	};
+}
+
+const methods = {
+	status: {
+		args: { fresh: false },
+		call: function(request) {
+			const c = cursor();
+			const lan1_mode = c?.get('fxid4', 'main', 'lan1_mode') ?? 'auto';
+			const lan1_port = c?.get('fxid4', 'main', 'port') ?? 'lan1';
+			const lte_enabled = (c?.get('fxid4', 'main', 'lte_enabled') == '1');
+			const wan_device = c?.get('network', 'wan', 'device') ?? 'wan';
+			const lan1_state = read_trimmed('/tmp/fxid4_lan1_state') ?? ((wan_device == lan1_port) ? 'wan' : 'lan');
+
+			let ports = [];
+			for (let p in [ 'lan1', 'lan2', 'lan3', 'lan4', 'wan' ]) {
+				let base = `/sys/class/net/${p}`;
+				if (!access(base))
+					continue;
+				let carrier = (read_trimmed(`${base}/carrier`) == '1');
+				let speed = +(read_trimmed(`${base}/speed`) ?? 0);
+				let duplex = read_trimmed(`${base}/duplex`) ?? '';
+				let master = readlink(`${base}/master`) ?? '';
+				let role = (wan_device == p) ? 'wan' : (match(master, /br-lan$/) ? 'lan' : 'unbridged');
+				push(ports, {
+					name: p,
+					carrier,
+					speed: carrier && speed > 0 ? speed : 0,
+					duplex: carrier ? duplex : '',
+					role
+				});
+			}
+
+			const ub = connect();
+			const wan_net = get_iface_summary(ub, 'wan');
+			const lte_net = get_iface_summary(ub, 'lte');
+			ub?.disconnect();
+
+			const modem = lte_enabled
+				? get_modem_info(!!request?.args?.fresh)
+				: { present: false, disabled: true };
+
+			return {
+				lan1_mode,
+				lan1_port,
+				lan1_state,
+				lte_enabled,
+				wan_device,
+				ports,
+				wan_net,
+				lte_net,
+				modem
+			};
+		}
+	},
+
+	set_lan1_mode: {
+		args: { mode: 'auto' },
+		call: function(request) {
+			const mode = request?.args?.mode;
+			if (!(mode in [ 'auto', 'wan', 'lan' ]))
+				return { ok: false, error: 'Invalid mode' };
+
+			const c = cursor();
+			c.load('fxid4');
+			if (!c.get('fxid4', 'main'))
+				c.set('fxid4', 'main', 'settings');
+			c.set('fxid4', 'main', 'lan1_mode', mode);
+			if (!c.get('fxid4', 'main', 'port'))
+				c.set('fxid4', 'main', 'port', 'lan1');
+			c.commit('fxid4');
+
+			system('/etc/init.d/fxid4-autowan reload >/dev/null 2>&1');
+			return { ok: true, mode };
+		}
+	},
+
+	redetect_lan1: {
+		call: function() {
+			system('/usr/bin/fxid4-autowan once >/dev/null 2>&1 &');
+			return { ok: true };
+		}
+	},
+
+	lte_connect: {
+		args: { apn: '' },
+		call: function(request) {
+			const apn = request?.args?.apn ?? '';
+			if (!match(apn, /^[A-Za-z0-9._-]{1,64}$/))
+				return { ok: false, error: 'Invalid APN' };
+
+			unlink(MODEM_CACHE);
+			const cmd = `/usr/bin/fxid4-at 'AT+ZGDCONT=1,"IP","${apn}"' 'AT+ZGACT=1,1' 2>&1`;
+			let fd = popen(cmd);
+			let out = fd ? fd.read('all') : '';
+			fd?.close();
+
+			system('(ifdown lte; sleep 1; ifup lte) >/dev/null 2>&1 &');
+			return { ok: true, apn, output: out };
+		}
+	},
+
+	lte_band: {
+		args: { band: '0' },
+		call: function(request) {
+			const band = `${request?.args?.band ?? ''}`;
+			if (!match(band, /^[0-9]{1,3}$/))
+				return { ok: false, error: 'Invalid band value' };
+
+			unlink(MODEM_CACHE);
+			let fd = popen(`/usr/bin/fxid4-at 'AT*BAND=${band}' 2>&1`);
+			let out = fd ? fd.read('all') : '';
+			fd?.close();
+
+			return { ok: true, band, output: out };
+		}
+	},
+
+	lte_reset: {
+		call: function() {
+			unlink(MODEM_CACHE);
+			system('(/etc/init.d/fxid4-ltepower stop; /usr/bin/gpioset -c gpiochip0 -p 2s -t 0 6=1; /etc/init.d/fxid4-ltepower start) >/dev/null 2>&1 &');
+			return { ok: true };
+		}
+	},
+
+	set_lte_enabled: {
+		args: { enabled: false },
+		call: function(request) {
+			const en = !!request?.args?.enabled;
+			const c = cursor();
+			c.load('fxid4');
+			if (!c.get('fxid4', 'main'))
+				c.set('fxid4', 'main', 'settings');
+			c.set('fxid4', 'main', 'lte_enabled', en ? '1' : '0');
+			c.commit('fxid4');
+
+			c.load('network');
+			if (c.get('network', 'lte')) {
+				c.set('network', 'lte', 'disabled', en ? '0' : '1');
+				c.set('network', 'lte', 'auto', en ? '1' : '0');
+				c.commit('network');
+			}
+
+			unlink(MODEM_CACHE);
+			system('/etc/init.d/fxid4-ltepower restart >/dev/null 2>&1');
+			if (en)
+				system('(sleep 8; ifup lte) >/dev/null 2>&1 &');
+			else
+				system('ifdown lte >/dev/null 2>&1');
+			return { ok: true, enabled: en };
+		}
+	}
+};
+
+return { fxid4: methods };

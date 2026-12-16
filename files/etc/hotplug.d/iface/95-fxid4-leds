@@ -1,0 +1,8 @@
+#!/bin/sh
+
+PIDS=$(pgrep -f "/usr/bin/fxid4-inetled" 2>/dev/null)
+if [ -n "$PIDS" ]; then
+	kill -USR1 $PIDS 2>/dev/null || true
+else
+	/usr/bin/fxid4-inetled once >/dev/null 2>&1 || true
+fi

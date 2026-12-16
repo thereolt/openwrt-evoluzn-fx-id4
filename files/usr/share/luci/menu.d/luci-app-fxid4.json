@@ -1,0 +1,13 @@
+{
+	"admin/network/fxid4": {
+		"title": "FX-ID4 Modem & Ports",
+		"order": 5,
+		"action": {
+			"type": "view",
+			"path": "fxid4/dashboard"
+		},
+		"depends": {
+			"acl": [ "luci-app-fxid4" ]
+		}
+	}
+}

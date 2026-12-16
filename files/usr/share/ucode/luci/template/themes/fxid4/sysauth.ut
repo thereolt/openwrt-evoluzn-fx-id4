@@ -1,0 +1,63 @@
+{#
+	Evoluzn FX-ID4 Login Template
+	Licensed to the public under the Apache License 2.0.
+-#}
+
+{% include('header') %}
+
+<button type="button" class="fx-theme-toggle fx-theme-toggle-login" aria-label="Toggle dark mode" title="Toggle dark mode"></button>
+
+<div class="fx-login-head">
+	<p class="fx-login-model">EVOLUZN FX-ID4</p>
+	<h1 class="fx-login-title">{{ _('Sign in') }}</h1>
+</div>
+
+<form method="post">
+	{% if (fuser): %}
+		<div class="alert-message warning">
+			<p>{{ _('Invalid username and/or password.') }}</p>
+		</div>
+	{% endif %}
+
+	<div class="cbi-map">
+		<div class="cbi-section"><div class="cbi-section-node">
+			<div class="cbi-value">
+				<label class="cbi-value-title" for="fx-user">{{ _('Username') }}</label>
+				<div class="cbi-value-field">
+					<input id="fx-user" class="cbi-input-text" type="text" name="luci_username" autocomplete="username" value="{{ entityencode(duser, true) }}" />
+				</div>
+			</div>
+			<div class="cbi-value cbi-value-last">
+				<label class="cbi-value-title" for="fx-pass">{{ _('Password') }}</label>
+				<div class="cbi-value-field">
+					<div class="fx-pw-inner">
+						<input id="fx-pass" class="cbi-input-text" type="password" name="luci_password" autocomplete="current-password" />
+						<button type="button" class="fx-pw-toggle" id="fx-pw-btn" aria-label="Toggle password visibility">Show</button>
+					</div>
+				</div>
+			</div>
+		</div></div>
+	</div>
+
+	<div class="cbi-page-actions fx-login-actions">
+		<input type="submit" value="{{ _('Sign in') }}" class="btn cbi-button cbi-button-apply" />
+	</div>
+</form>
+
+<script>
+(function() {
+	var pass = document.getElementById('fx-pass');
+	var btn = document.getElementById('fx-pw-btn');
+	if (pass)
+		pass.focus();
+	if (pass && btn) {
+		btn.addEventListener('click', function() {
+			var show = (pass.type === 'password');
+			pass.type = show ? 'text' : 'password';
+			btn.textContent = show ? 'Hide' : 'Show';
+		});
+	}
+})();
+</script>
+
+{% include('footer') %}
