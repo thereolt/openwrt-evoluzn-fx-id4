@@ -1,18 +1,18 @@
 # OpenWrt 24.10.3 for Evoluzn FX-ID4 (PLDT Home WiFi CAT6)
 
-OpenWrt 24.10.3 (`Linux 6.6.104`, `ramips/mt7621`) port for the Evoluzn FX-ID4 LTE CAT6 router. This repo holds the Device Tree, OpenWrt target patches, rootfs overlay, and scripts needed to either flash the prebuilt images or compile your own from source.
+OpenWrt 24.10.3 (`Linux 6.6.104`, `ramips/mt7621`) port for the Evoluzn FX-ID4 LTE CAT6 router. Contains the Device Tree, OpenWrt target patches, rootfs overlay, and build/flashing scripts for flashing the prebuilt binaries or building images from source.
 
 ## Features
 
 - Runs mainline OpenWrt `24.10.3` (`Linux 6.6.104`) on the MediaTek `MT7621A` SoC and embedded `MT7530` DSA switch.
 - `lan1` works as an Auto-WAN combo port. When a link comes up, `fxid4-autowan` sends a DHCP probe on `lan1` and configures it as WAN (`metric 10`) if an upstream DHCP server responds; otherwise it leaves `lan1` bridged into `br-lan`. You can override this with `Auto`, `Force WAN`, or `Force LAN` in LuCI.
-- The internal USB RNDIS/ACM CAT6 LTE modem is powered via GPIO 6 (`fxid4-ltepower`) and kept off by default (`lte_enabled=0`) so unused modem interfaces stay out of the way when running over Ethernet or as an AP. Under `Network → FX-ID4 Modem & Ports`, you can toggle modem power, lock bands over AT, configure the APN, and check signal telemetry.
-- All 9 front-panel LEDs are wired up to match the hardware:
+- The internal USB RNDIS/ACM CAT6 LTE modem is powered via GPIO 6 (`fxid4-ltepower`) and disabled by default (`lte_enabled=0`) so unused modem interfaces stay out of the way when running over Ethernet or as an AP. Under `Network → FX-ID4 Modem & Ports`, you can toggle modem power, lock bands over AT, configure the APN, and check signal info.
+- All 9 front-panel LEDs are mapped:
   - `netdev` (`link tx rx`) traffic blinking on `2.4Ghz`, `5Ghz`, and `LAN1`–`LAN4`
   - Active-HIGH polarity on `GPIO 5` and `GPIO 9`
   - Ethernet link indicator on `GPIO 7`
   - `fxid4-inetled` pings for Internet reachability and sets the Internet LED blue when online or red when offline (works in both router/WAN mode and bridged LAN AP mode)
-- Includes a custom LuCI theme (`fxid4`) with light and dark modes (`prefers-color-scheme: dark` by default, plus a persistent `Dark / Light` toggle on the header and login page) and a port status matrix and hardware widget on `Status → Overview`.
+- Custom LuCI theme (`fxid4`) with light and dark modes (follows `prefers-color-scheme: dark`, with a persistent `Dark / Light` toggle in the header and login page), plus a port status panel and device info on `Status → Overview`.
 - Stock `u-boot` (`mtd0`), `factory` Wi-Fi calibration/MAC data (`mtd2`), and the stock dual-boot recovery partition (`oem-backup` / `mtd4`) are marked read-only so OpenWrt doesn't overwrite them.
 
 ## Hardware Specifications
